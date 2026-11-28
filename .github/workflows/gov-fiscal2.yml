@@ -1,1 +1,80 @@
+name: gov-fiscal2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [india, southafrica, china]
+    steps:
+      - name: Download national budget tables by function (India Union Budget, South Africa ENE, China statistical yearbook government finance)
+        continue-on-error: true
+        env:
+          JOB_: ${{ matrix.job }}
+        run: |
+          mkdir -p out
+          cat > g.py <<'PY'
+          import os, re, time, urllib.request, urllib.parse
+          job = os.environ["JOB_"]
+          log = open("out/log.txt", "w")
+          def get(url, name, limit=80_000_000):
+              for a in range(3):
+                  try:
+                      r = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 kaim-research/1.0"}), timeout=180)
+                      b = r.read(limit)
+                      open("out/" + name, "wb").write(b)
+                      log.write("200 %s len=%d type=%s\n" % (url, len(b), r.headers.get("content-type"))); log.flush()
+                      return b
+                  except Exception as e:
+                      log.write("ERR %s attempt %d %r\n" % (url, a, e)); log.flush(); time.sleep(6)
+              return None
+          def safe(u): return re.sub(r"[^A-Za-z0-9._-]", "_", u.split("//")[-1])[:120]
+          def links(html, base, pat):
+              out = []
+              for h in re.findall(r'href=["\']([^"\']+)["\']', html, re.I):
+                  u = urllib.parse.urljoin(base, h.strip())
+                  if re.search(pat, u, re.I) and u not in out: out.append(u)
+              return out
+          if job == "india":
+              base = "https://www.indiabudget.gov.in/expenditure_budget.php"
+              b = get(base, "india_expenditure_budget_page.html")
+              for u in ["https://www.indiabudget.gov.in/doc/eb/allsbe.pdf", "https://www.indiabudget.gov.in/doc/eb/sumsbe.pdf", "https://www.indiabudget.gov.in/doc/eb/vol1.pdf", "https://www.indiabudget.gov.in/doc/eb/stat16.pdf"]:
+                  get(u, "india_" + safe(u))
+              if b:
+                  ls = links(b.decode("utf8", "replace"), base, r"\.(xlsx?|xls)(\?|$)")
+                  log.write("excel links on page: %d\n" % len(ls))
+                  for u in ls[:80]: get(u, "india_" + safe(u))
+          elif job == "southafrica":
+              for yr in ("2026", "2025"):
+                  base = "https://www.treasury.gov.za/documents/national%20budget/" + yr + "/Estimates.aspx"
+                  b = get(base, "sa_estimates_page_%s.html" % yr)
+                  if b:
+                      ls = links(b.decode("utf8", "replace"), base, r"\.(xlsx?|zip|csv)(\?|$)")
+                      log.write("%s data links: %d %s\n" % (yr, len(ls), ls[:10]))
+                      for u in ls[:20]: get(u, "sa_" + yr + "_" + safe(u))
+              get("https://www.treasury.gov.za/documents/national%20budget/2026/ene/Introduction.pdf", "sa_2026_ene_introduction.pdf")
+          else:
+              for yr in ("2024", "2023"):
+                  for idx in ("indexeh.htm", "indexch.htm"):
+                      base = "https://www.stats.gov.cn/sj/ndsj/%s/%s" % (yr, idx)
+                      b = get(base, "cn_%s_%s" % (yr, idx))
+                      if b:
+                          ls = links(b.decode("utf8", "replace"), base, r"/html/sme?07\d*\.htm|/html/H08\d*e?\.htm|/html/H0805e?\.htm")
+                          log.write("%s %s table links: %d %s\n" % (yr, idx, len(ls), ls[:12]))
+                          for u in ls[:40]: get(u, "cn_%s_%s" % (yr, safe(u)))
+                          break
+              get("https://www.stats.gov.cn/sj/ndsj/2012/html/H0805e.htm", "cn_2012_H0805e.htm")
+          log.close()
+          PY
+          python3 g.py
+          cut -c1-250 out/log.txt | tail -60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gov-fiscal2-${{ matrix.job }}
+          path: out/
 
