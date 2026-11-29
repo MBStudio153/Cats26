@@ -1,1 +1,72 @@
+name: nlcd-area1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  area:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        year: [1985, 1995, 2005, 2015, 2023]
+    steps:
+      - name: Download one year of USGS Annual NLCD land cover (conterminous US) and total the area of each land cover class
+        continue-on-error: true
+        env:
+          YEAR_: ${{ matrix.year }}
+        run: |
+          mkdir -p out work
+          pip install --quiet rasterio numpy
+          cat > g.py <<'PY'
+          import os, time, urllib.request, csv
+          import numpy as np, rasterio
+          year = os.environ["YEAR_"]
+          log = open("out/log.txt", "w")
+          H = {"User-Agent": "Mozilla/5.0 kaim-research/1.0"}
+          cands = []
+          for ver in ("C1V1", "C1V0", "C1V2"):
+              cands.append("https://s3-us-west-2.amazonaws.com/mrlc/Annual_NLCD_LndCov_%s_CU_%s.tif" % (year, ver))
+          path = None
+          for u in cands:
+              try:
+                  r = urllib.request.urlopen(urllib.request.Request(u, headers=H), timeout=300)
+                  log.write("200 %s len=%s\n" % (u, r.headers.get("content-length"))); log.flush()
+                  path = "work/lc_%s.tif" % year
+                  with open(path, "wb") as f:
+                      while True:
+                          b = r.read(1 << 24)
+                          if not b: break
+                          f.write(b)
+                  used = u
+                  break
+              except Exception as e:
+                  log.write("ERR %s %r\n" % (u, e)); log.flush()
+          if not path:
+              log.write("no file downloaded\n"); log.close(); raise SystemExit(0)
+          log.write("downloaded %d bytes\n" % os.path.getsize(path)); log.flush()
+          NAMES = {11: "Open water", 12: "Perennial ice/snow", 21: "Developed, open space", 22: "Developed, low intensity", 23: "Developed, medium intensity", 24: "Developed, high intensity", 31: "Barren land", 41: "Deciduous forest", 42: "Evergreen forest", 43: "Mixed forest", 52: "Shrub/scrub", 71: "Grassland/herbaceous", 81: "Pasture/hay", 82: "Cultivated crops", 90: "Woody wetlands", 95: "Emergent herbaceous wetlands"}
+          counts = np.zeros(256, dtype=np.int64)
+          with rasterio.open(path) as ds:
+              log.write("size %d x %d, crs %s, res %s, nodata %s\n" % (ds.width, ds.height, ds.crs, ds.res, ds.nodata)); log.flush()
+              px = abs(ds.res[0] * ds.res[1])
+              for _, w in ds.block_windows(1):
+                  a = ds.read(1, window=w)
+                  counts += np.bincount(a.ravel().astype(np.uint8), minlength=256)[:256]
+          with open("out/nlcd_area_%s.csv" % year, "w", newline="") as f:
+              wr = csv.writer(f)
+              wr.writerow(["year", "class_code", "class_name", "pixels", "area_sq_m", "area_acres", "source_url"])
+              for c in range(256):
+                  if counts[c]:
+                      wr.writerow([year, c, NAMES.get(c, ""), int(counts[c]), float(counts[c] * px), round(float(counts[c] * px) / 4046.8564224, 1), used])
+          log.write("done\n"); log.close()
+          PY
+          python3 g.py
+          cut -c1-250 out/log.txt | tail -20
+          rm -rf work
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nlcd-area1-${{ matrix.year }}
+          path: out/
 
