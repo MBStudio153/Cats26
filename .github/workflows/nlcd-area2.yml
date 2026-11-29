@@ -1,1 +1,96 @@
+name: nlcd-area2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  area:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        year: [1985, 1995, 2005, 2015, 2023]
+    steps:
+      - name: Find Annual NLCD land cover files on USGS ScienceBase, download one year, total the area of each land cover class
+        continue-on-error: true
+        env:
+          YEAR_: ${{ matrix.year }}
+        run: |
+          mkdir -p out work
+          pip install --quiet rasterio numpy
+          cat > g.py <<'PY'
+          import os, re, json, time, zipfile, urllib.request, urllib.parse, csv
+          import numpy as np, rasterio
+          year = os.environ["YEAR_"]
+          log = open("out/log.txt", "w")
+          H = {"User-Agent": "Mozilla/5.0 kaim-research/1.0"}
+          def jget(u):
+              for a in range(3):
+                  try:
+                      return json.loads(urllib.request.urlopen(urllib.request.Request(u, headers=H), timeout=120).read())
+                  except Exception as e:
+                      log.write("ERR %s %r\n" % (u, e)); log.flush(); time.sleep(5)
+              return None
+          ROOT = "655ceb8ad34ee4b6e05cc51a"
+          found = []
+          def walk(item_id, depth, path):
+              u = "https://www.sciencebase.gov/catalog/items?parentId=%s&format=json&max=200&fields=title,files,hasChildren" % item_id
+              d = jget(u)
+              if not d: return
+              for it in d.get("items", []):
+                  for f in it.get("files", []) or []:
+                      found.append({"item": it.get("title"), "id": it.get("id"), "name": f.get("name"), "size": f.get("size"), "url": f.get("url") or f.get("downloadUri")})
+                  if depth < 3 and it.get("hasChildren"): walk(it["id"], depth + 1, path + "/" + str(it.get("title")))
+          root = jget("https://www.sciencebase.gov/catalog/item/%s?format=json&fields=title,files,hasChildren" % ROOT)
+          if root:
+              log.write("root: %s\n" % root.get("title"))
+              for f in root.get("files", []) or []:
+                  found.append({"item": root.get("title"), "id": ROOT, "name": f.get("name"), "size": f.get("size"), "url": f.get("url") or f.get("downloadUri")})
+          walk(ROOT, 0, "")
+          json.dump(found, open("out/sciencebase_files.json", "w"), indent=1)
+          log.write("files listed: %d\n" % len(found))
+          for f in found[:60]: log.write("  %s | %s | %s\n" % (f["item"], f["name"], f["size"]))
+          log.flush()
+          pick = [f for f in found if f["name"] and re.search("LndCov", f["name"], re.I) and year in f["name"] and re.search(r"\.(tif|zip)$", f["name"], re.I) and f["url"]]
+          log.write("picked: %s\n" % [(p["name"], p["size"]) for p in pick]); log.flush()
+          if not pick:
+              log.write("no matching land cover file for %s\n" % year); log.close(); raise SystemExit(0)
+          f = sorted(pick, key=lambda p: p["size"] or 0)[0]
+          path = "work/" + re.sub(r"[^A-Za-z0-9._-]", "_", f["name"])
+          r = urllib.request.urlopen(urllib.request.Request(f["url"], headers=H), timeout=600)
+          with open(path, "wb") as o:
+              while True:
+                  b = r.read(1 << 24)
+                  if not b: break
+                  o.write(b)
+          log.write("downloaded %s %d bytes\n" % (f["name"], os.path.getsize(path))); log.flush()
+          if path.lower().endswith(".zip"):
+              z = zipfile.ZipFile(path)
+              tifs = [n for n in z.namelist() if n.lower().endswith(".tif") and "aux" not in n.lower()]
+              log.write("zip tifs: %s\n" % tifs[:10])
+              z.extract(tifs[0], "work"); path = "work/" + tifs[0]
+          NAMES = {11: "Open water", 12: "Perennial ice/snow", 21: "Developed, open space", 22: "Developed, low intensity", 23: "Developed, medium intensity", 24: "Developed, high intensity", 31: "Barren land", 41: "Deciduous forest", 42: "Evergreen forest", 43: "Mixed forest", 52: "Shrub/scrub", 71: "Grassland/herbaceous", 81: "Pasture/hay", 82: "Cultivated crops", 90: "Woody wetlands", 95: "Emergent herbaceous wetlands"}
+          counts = np.zeros(256, dtype=np.int64)
+          with rasterio.open(path) as ds:
+              log.write("size %d x %d, crs %s, res %s, nodata %s\n" % (ds.width, ds.height, ds.crs, ds.res, ds.nodata)); log.flush()
+              px = abs(ds.res[0] * ds.res[1])
+              for _, w in ds.block_windows(1):
+                  a = ds.read(1, window=w)
+                  counts += np.bincount(a.ravel().astype(np.uint8), minlength=256)[:256]
+          with open("out/nlcd_area_%s.csv" % year, "w", newline="") as o:
+              wr = csv.writer(o)
+              wr.writerow(["year", "class_code", "class_name", "pixels", "area_sq_m", "area_acres", "source_file", "source_url"])
+              for c in range(256):
+                  if counts[c]:
+                      wr.writerow([year, c, NAMES.get(c, ""), int(counts[c]), float(counts[c] * px), round(float(counts[c] * px) / 4046.8564224, 1), f["name"], f["url"]])
+          log.write("done\n"); log.close()
+          PY
+          python3 g.py
+          cut -c1-250 out/log.txt | tail -50
+          rm -rf work
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nlcd-area2-${{ matrix.year }}
+          path: out/
 
