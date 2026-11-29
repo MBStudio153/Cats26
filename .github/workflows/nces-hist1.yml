@@ -1,1 +1,57 @@
+name: nces-hist1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [t30120, t30110, t31710]
+    steps:
+      - name: Download NCES Digest of Education Statistics historical college enrollment and institution tables
+        continue-on-error: true
+        env:
+          JOB_: ${{ matrix.job }}
+        run: |
+          mkdir -p out
+          cat > g.py <<'PY'
+          import os, re, time, urllib.request
+          job = os.environ["JOB_"]
+          num = {"t30120": "301.20", "t30110": "301.10", "t31710": "317.10"}[job]
+          log = open("out/log.txt", "w")
+          def get(url, name):
+              for a in range(2):
+                  try:
+                      r = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 kaim-research/1.0"}), timeout=120)
+                      b = r.read(40_000_000)
+                      open("out/" + name, "wb").write(b)
+                      log.write("200 %s len=%d type=%s\n" % (url, len(b), r.headers.get("content-type"))); log.flush()
+                      return True
+                  except Exception as e:
+                      log.write("ERR %s attempt %d %r\n" % (url, a, e)); log.flush(); time.sleep(4)
+              return False
+          got = 0
+          for ed in ("d25", "d24", "d23", "d22"):
+              for ext in ("xlsx", "xls"):
+                  if get("https://nces.ed.gov/programs/digest/%s/tables/xls/tabn%s.%s" % (ed, num, ext), "%s_tabn%s.%s" % (ed, num, ext)):
+                      got += 1
+              if get("https://nces.ed.gov/programs/digest/%s/tables/dt%s_%s.asp" % (ed, ed[1:], num), "%s_dt_%s.html" % (ed, num)):
+                  got += 1
+              if got >= 2: break
+          log.write("files downloaded: %d\n" % got)
+          if job == "t30120":
+              get("https://nces.ed.gov/programs/digest/", "digest_index.html")
+              get("https://nces.ed.gov/programs/digest/current_tables.asp", "digest_current_tables.html")
+          log.close()
+          PY
+          python3 g.py
+          cut -c1-250 out/log.txt | tail -40
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nces-hist1-${{ matrix.job }}
+          path: out/
 
