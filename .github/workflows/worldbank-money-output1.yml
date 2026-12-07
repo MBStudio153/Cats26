@@ -1,1 +1,55 @@
+name: worldbank-money-output1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        ind:
+        - FM.LBL.BMNY.CN
+        - FM.LBL.BMNY.ZG
+        - FM.LBL.BMNY.GD.ZS
+        - NY.GDP.MKTP.CN
+        - NY.GDP.MKTP.KD
+        - NY.GDP.MKTP.KD.ZG
+        - NY.GDP.DEFL.KD.ZG
+        - FP.CPI.TOTL.ZG
+        - PA.NUS.FCRF
+    steps:
+    - name: World Bank WDI indicator for 20 economies, world and EU (CC BY 4.0)
+      env:
+        IND: ${{ matrix.ind }}
+      run: |
+        cat > q.py <<'PY'
+        import os,json,time,urllib.request
+        IND=os.environ["IND"]
+        C="USA;CHN;JPN;GBR;IND;CAN;KOR;AUS;CHE;BRA;MEX;RUS;IDN;SAU;TUR;ZAF;SWE;NOR;POL;ARG;WLD;EUU"
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","w")
+        rows=[];page=1
+        while True:
+            u="https://api.worldbank.org/v2/country/%s/indicator/%s?format=json&date=1960:2025&per_page=1000&page=%d"%(C,IND,page)
+            for k in range(6):
+                try: j=json.loads(urllib.request.urlopen(u,timeout=120).read().decode()); break
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u,e)); log.flush(); time.sleep(5*(k+1))
+            else: raise SystemExit("failed "+u)
+            meta,data=j[0],j[1] or []
+            for r in data: rows.append(dict(country=r["countryiso3code"] or r["country"]["id"],name=r["country"]["value"],year=r["date"],value=r["value"],indicator=IND))
+            log.write("page %d of %s, %d rows\n"%(page,meta.get("pages"),len(rows))); log.flush()
+            if page>=int(meta.get("pages",1)): break
+            page+=1
+        src=json.loads(urllib.request.urlopen("https://api.worldbank.org/v2/indicator/%s?format=json"%IND,timeout=120).read().decode())[1][0]
+        json.dump(dict(indicator=IND,name=src.get("name"),source=(src.get("source") or {}).get("value"),sourceOrganization=src.get("sourceOrganization"),rows=rows),open("out/wb_%s.json"%IND,"w"))
+        log.write("done\n"); log.close()
+        PY
+        python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: wb_${{ matrix.ind }}
+        path: out/
 
