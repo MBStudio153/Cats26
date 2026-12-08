@@ -1,1 +1,44 @@
+name: bankofcanada-money1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - name: 'Bank of Canada Valet API: monetary aggregates (M2, M2+, M2++, M3), attribution required'
+      run: |
+        cat > q.py <<'PY'
+        import os,json,time,re,urllib.request
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","w")
+        H={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        def get(u):
+            for k in range(5):
+                try: return json.loads(urllib.request.urlopen(urllib.request.Request(u,headers=H),timeout=120).read().decode())
+                except Exception as e: log.write("retry %s %s\n"%(u,e)); log.flush(); time.sleep(4*(k+1))
+        L=get("https://www.bankofcanada.ca/valet/lists/series/json")
+        ser=L["series"] if L else {}
+        log.write("series in catalogue: %d\n"%len(ser))
+        pick={k:v for k,v in ser.items() if re.search(r"\bM(1|2|3)\b|M2\+|M2\+\+|M1\+|M1\+\+",(v.get("label","")+" "+v.get("description","")))  and re.search(r"gross|monetary|aggregate|M2|M3",(v.get("label","")+v.get("description","")),re.I)}
+        log.write("candidate monetary series: %d\n"%len(pick))
+        json.dump(pick,open("out/canada_series_candidates.json","w"))
+        out={}
+        names=list(pick)
+        for i in range(0,len(names),25):
+            chunk=names[i:i+25]
+            j=get("https://www.bankofcanada.ca/valet/observations/%s/json"%",".join(chunk))
+            if not j: log.write("FAILED chunk %d\n"%i); continue
+            for o in j.get("observations",[]):
+                for n in chunk:
+                    if n in o and o[n].get("v") not in (None,""): out.setdefault(n,{})[o["d"]]=o[n]["v"]
+            time.sleep(1)
+        for n,d in out.items(): ks=sorted(d); log.write("%s | %s | %d obs %s..%s\n"%(n,pick[n].get("label"),len(ks),ks[0],ks[-1]))
+        json.dump(out,open("out/canada_monetary_obs.json","w")); log.write("done\n"); log.close()
+        PY
+        python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: boc_money
+        path: out/
 
