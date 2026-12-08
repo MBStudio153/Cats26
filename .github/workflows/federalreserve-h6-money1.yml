@@ -1,1 +1,42 @@
+name: federalreserve-h6-money1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - name: Federal Reserve Board H.6 money stock XML (M1, M2, monetary base; public domain, cite the Board)
+      run: |
+        cat > q.py <<'PY'
+        import os,io,json,zipfile,urllib.request,xml.etree.ElementTree as ET
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","w")
+        u="https://www.federalreserve.gov/releases/h6/data/FRB_h6_xml.zip"
+        req=urllib.request.Request(u,headers={"User-Agent":"Mozilla/5.0 (KAIM Research data pull)"})
+        raw=urllib.request.urlopen(req,timeout=180).read(); open("out/FRB_h6_xml.zip","wb").write(raw)
+        z=zipfile.ZipFile(io.BytesIO(raw)); log.write("files %s\n"%z.namelist()); log.flush()
+        ln=lambda t:t.split("}")[-1]
+        out=[]
+        for n in z.namelist():
+            if not n.lower().endswith(".xml"): continue
+            root=ET.fromstring(z.read(n))
+            for el in root.iter():
+                if ln(el.tag)!="Series": continue
+                attrs=dict(el.attrib); obs=[]
+                for o in el.iter():
+                    if ln(o.tag)=="Obs": obs.append((o.attrib.get("TIME_PERIOD"),o.attrib.get("OBS_VALUE"),o.attrib.get("OBS_STATUS")))
+                ann=[(a.attrib,(a.text or "")) for a in el.iter() if ln(a.tag) in ("Annotation","AnnotationText")]
+                out.append(dict(file=n,attrs=attrs,nobs=len(obs),obs=obs,notes=[str(x)[:200] for x in ann][:6]))
+        log.write("series %d\n"%len(out))
+        m2=[s for s in out if "M2" in json.dumps(s["attrs"]) or "M2" in json.dumps(s["notes"])]
+        log.write("m2-like series %d\n"%len(m2)); log.flush()
+        json.dump(dict(source="Board of Governors of the Federal Reserve System, H.6 Money Stock Measures",url=u,series=out),open("out/h6_all_series.json","w"))
+        json.dump(m2,open("out/h6_m2_series.json","w")); log.write("done\n"); log.close()
+        PY
+        python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: h6_money
+        path: out/
 
