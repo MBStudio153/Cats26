@@ -1,1 +1,16 @@
+name: fisheries-noaa1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - name: NOAA Fisheries Status of Stocks report pages, 2010 to 2024 (stocks on the overfishing and overfished lists)
+      continue-on-error: true
+      run: "cat > q.py <<'PY'\n\nimport os,re,time,urllib.request\nos.makedirs(\"out\",exist_ok=True); log=open(\"out/log.txt\",\"w\")\nH={\"User-Agent\":\"Mozilla/5.0 (kaim-research data pull)\"}\ndef get(u):\n    for k in range(5):\n        try:\n            r=urllib.request.urlopen(urllib.request.Request(u,headers=H),timeout=180); d=r.read(); log.write(\"OK %s %d bytes\\n\"%(u,len(d))); log.flush(); return d\n        except Exception as e:\n            log.write(\"retry %d %s %r\\n\"%(k,u,e)); log.flush(); time.sleep(10*(k+1))\n    log.write(\"FAILED %s\\n\"%u); log.flush(); return None\npages=[\"https://www.fisheries.noaa.gov/national/status-stocks-reports\"]+[\"https://www.fisheries.noaa.gov/national/sustainable-fisheries/status-stocks-%d\"%y for y in range(2010,2025)]+[\"https://www.fisheries.noaa.gov/national/sustainable-fisheries/status-stocks-2023\",\"https://www.fisheries.noaa.gov/national/sustainable-fisheries/fishery-stock-status-updates\"]\nfor p in pages:\n    d=get(p)\n    if d: open(\"out/\"+re.sub(r\"[^A-Za-z0-9]\",\"_\",p.split(\"noaa.gov/\")[1])+\".html\",\"wb\").write(d)\nlog.close()\nPY\npython3 q.py\n"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: fisheries-noaa1
+        path: out/
 
