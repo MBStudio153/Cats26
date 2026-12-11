@@ -1,1 +1,77 @@
+name: fhwa-tvt-archive1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        year:
+        - "index"
+        - "00"
+        - "01"
+        - "02"
+        - "03"
+        - "04"
+        - "05"
+        - "06"
+        - "07"
+        - "08"
+        - "09"
+        - "10"
+        - "11"
+        - "12"
+        - "13"
+        - "14"
+        - "15"
+        - "16"
+        - "17"
+        - "18"
+        - "19"
+        - "20"
+        - "21"
+        - "22"
+        - "23"
+        - "24"
+        - "25"
+        - "26"
+    steps:
+    - name: Pull
+      env:
+        YEAR: ${{ matrix.year }}
+      run: |
+        cat > q.py <<'PY'
+        import os,re,time,urllib.request,urllib.parse
+        UA={"User-Agent":"Mozilla/5.0 (KAIM Research LLC data pull; info@kaimresearch.com)"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        def get(u):
+            try:
+                r=urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=60); return r.status,r.read()
+            except urllib.error.HTTPError as e: return e.code,b""
+            except Exception as e: return str(e)[:60],b""
+        yy=os.environ["YEAR"]
+        base="https://highways.dot.gov/sites/fhwa.dot.gov/files/"
+        if yy=="index":
+            for u in ["https://www.fhwa.dot.gov/policyinformation/travel_monitoring/tvt.cfm","https://highways.dot.gov/policy-information/travel-monitoring/traffic-volume-trends","https://www.fhwa.dot.gov/policyinformation/travel_monitoring/tvt-archive.cfm"]:
+                c,b=get(u); log.write("%s %s %d\n"%(u,c,len(b)))
+                if b:
+                    fn=re.sub(r"[^A-Za-z0-9]","_",u)[-40:]+".html"; open("out/"+fn,"wb").write(b)
+                    for l in sorted(set(re.findall(r'href="([^"]+)"',b.decode("utf8","ignore")))):
+                        if re.search(r"tvt|traffic.?volume",l,re.I): log.write("  link "+l+"\n")
+            raise SystemExit
+        M=["jan","feb","mar","apr","may","june","jun","july","jul","aug","sept","sep","oct","nov","dec"]
+        for m in M:
+            for suffix in ["tvt.pdf"]:
+                u=base+yy+m+suffix; c,b=get(u); log.write("%s %s %d\n"%(u,c,len(b))); log.flush()
+                if c==200 and b[:4]==b"%PDF": open("out/%s%s%s"%(yy,m,suffix),"wb").write(b)
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: tvt_${{ matrix.year }}
+        path: out/
 
