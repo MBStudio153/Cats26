@@ -1,1 +1,61 @@
+name: bls-fred1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        win:
+        - "1913|1922"
+        - "1923|1932"
+        - "1933|1942"
+        - "1943|1952"
+        - "1953|1962"
+        - "1963|1972"
+        - "1973|1982"
+        - "1983|1992"
+        - "1993|2002"
+        - "2003|2012"
+        - "2013|2022"
+        - "2023|2026"
+    steps:
+    - name: Pull
+      env:
+        BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
+        WIN: ${{ matrix.win }}
+      run: |
+        cat > q.py <<'PY'
+        import os,json,time,urllib.request,urllib.parse
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        def get(u,tries=5,timeout=120,data=None,headers=None):
+            for k in range(tries):
+                try:
+                    h=dict(UA); h.update(headers or {})
+                    return urllib.request.urlopen(urllib.request.Request(u,data=data,headers=h),timeout=timeout).read()
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u[:120],e)); log.flush(); time.sleep(5*(k+1))
+            raise SystemExit("failed "+u)
+
+        a,b=os.environ["WIN"].split("|")
+        S=["CUSR0000SA0", "CUUR0000SA0", "CUSR0000SAF11", "CUUR0000SEHA", "CUSR0000SAA", "CUSR0000SAT", "CUSR0000SAM", "CUSR0000SETA01", "CUSR0000SETA02", "CUSR0000SAS4", "CUSR0000SETD", "CUSR0000SETB01", "CUSR0000SAM2", "CUSR0000SAM1", "CUSR0000SEMD", "CUSR0000SEMC", "CUUR0000SETG01", "PCU325412325412", "PCU621111621111", "PCU622110622110", "PCU621210621210"]
+        body=json.dumps(dict(seriesid=S,startyear=a,endyear=b,registrationkey=os.environ["BLS_API_KEY"],catalog=False)).encode()
+        j=json.loads(get("https://api.bls.gov/publicAPI/v2/timeseries/data/",data=body,headers={"Content-Type":"application/json"}).decode())
+        log.write("%s-%s status %s %s\n"%(a,b,j.get("status"),j.get("message")))
+        json.dump(j,open("out/bls_fred_%s_%s.json"%(a,b),"w"))
+        if a=="2023":
+            for u in ["https://download.bls.gov/pub/time.series/cu/cu.item","https://download.bls.gov/pub/time.series/cu/cu.series","https://download.bls.gov/pub/time.series/pc/pc.series","https://download.bls.gov/pub/time.series/pc/pc.industry"]:
+                try: open("out/"+u.split("/")[-1],"wb").write(get(u,tries=3))
+                except SystemExit: log.write("flat file failed "+u+"\n")
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: bls_fred_${{ strategy.job-index }}
+        path: out/
 
