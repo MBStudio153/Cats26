@@ -1,1 +1,51 @@
+name: fed-pkgs1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        item:
+        - "g19_xml.zip|https://www.federalreserve.gov/releases/g19/data/FRB_g19_xml.zip"
+        - "h15_xml.zip|https://www.federalreserve.gov/releases/h15/data/FRB_h15_xml.zip"
+        - "chgdel_xml.zip|https://www.federalreserve.gov/releases/chargeoff/data/FRB_CHGDEL_xml.zip"
+        - "z1_csv.zip|https://www.federalreserve.gov/releases/z1/data/FRB_Z1_csv.zip"
+    steps:
+    - name: Pull
+      env:
+        ITEM: ${{ matrix.item }}
+      run: |
+        cat > q.py <<'PY'
+        import os,re,time,urllib.request,urllib.parse
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        def get(u,tries=4,timeout=180):
+            for k in range(tries):
+                try: return urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=timeout).read()
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u[:150],e)); log.flush(); time.sleep(5*(k+1))
+            return None
+        name,u=os.environ["ITEM"].split("|",1)
+        b=get(u)
+        if b is None: raise SystemExit("failed "+u)
+        fn=re.sub(r"[^A-Za-z0-9._-]","_",name)
+        open("out/"+fn,"wb").write(b); log.write("saved %s %d bytes from %s\n"%(fn,len(b),u))
+        if name.endswith(".html"):
+            s=b.decode("utf8","ignore"); L=sorted(set(re.findall(r'href="([^"]+)"',s)))
+            D=[l for l in L if re.search(r'\.(csv|xlsx?|zip|txt|json)(\?|$)',l,re.I)]
+            log.write("links %d, data links %d\n"%(len(L),len(D)))
+            for i,l in enumerate(D[:14]):
+                full=urllib.parse.urljoin(u,l); log.write("  data "+full+"\n"); d=get(full,tries=2)
+                if d: open("out/%s_f%d_%s"%(fn,i,re.sub(r"[^A-Za-z0-9._-]","_",l.split("/")[-1].split("?")[0])[:60]),"wb").write(d)
+        PY
+        mkdir -p out && python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: fed_pkg_${{ strategy.job-index }}
+        path: out/
 
