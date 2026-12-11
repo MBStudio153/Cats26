@@ -1,1 +1,40 @@
+name: bls-cenames1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - name: BLS CE names and all-items CPI
+      env:
+        BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
+      run: |
+        cat > q.py <<'PY'
+        import os,json,time,urllib.request
+        os.makedirs("out",exist_ok=True); log=open("out/log.txt","a")
+        UA={"User-Agent":"KAIM Research LLC data pull info@kaimresearch.com"}
+        def get(u,data=None,headers=None):
+            for k in range(5):
+                try:
+                    h=dict(UA); h.update(headers or {})
+                    return urllib.request.urlopen(urllib.request.Request(u,data=data,headers=h),timeout=120).read()
+                except Exception as e:
+                    log.write("retry %s %s\n"%(u[:100],e)); log.flush(); time.sleep(5*(k+1))
+            raise SystemExit("failed "+u)
+        for f in ["ce.datatype","ce.industry","ce.supersector"]:
+            d=get("https://download.bls.gov/pub/time.series/ce/"+f); open("out/"+f,"wb").write(d); log.write("%s %d bytes\n"%(f,len(d)))
+        S=["CUSR0000SA0","CUUR0000SA0"]
+        for a,b in [(1980,1989),(1990,1999),(2000,2009),(2010,2019),(2020,2026)]:
+            body=json.dumps(dict(seriesid=S,startyear=str(a),endyear=str(b),registrationkey=os.environ["BLS_API_KEY"],catalog=False)).encode()
+            j=json.loads(get("https://api.bls.gov/publicAPI/v2/timeseries/data/",data=body,headers={"Content-Type":"application/json"}).decode())
+            log.write("%d-%d %s %s\n"%(a,b,j.get("status"),str(j.get("message"))[:200]))
+            json.dump(j,open("out/cpi_all_%d_%d.json"%(a,b),"w"))
+        PY
+        python3 q.py
+    - name: Upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: bls_cenames
+        path: out/
 
