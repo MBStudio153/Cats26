@@ -1,1 +1,112 @@
+name: census-acs-geo1
+'on': workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  acs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - {geo: state, year: 2005, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2005, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2006, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2006, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2007, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2007, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2008, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2008, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2009, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2009, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2010, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2010, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2011, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2011, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2012, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2012, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2013, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2013, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2014, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2014, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2015, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2015, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2016, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2016, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2017, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2017, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2018, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2018, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2019, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2019, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2021, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2021, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2022, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2022, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2023, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2023, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2024, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2024, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: state, year: 2025, survey: acs1, forclause: "state:*"}
+          - {geo: msa, year: 2025, survey: acs1, forclause: "metropolitan statistical area/micropolitan statistical area:*"}
+          - {geo: county5, year: 2009, survey: acs5, forclause: "county:*"}
+          - {geo: county5, year: 2010, survey: acs5, forclause: "county:*"}
+          - {geo: county5, year: 2011, survey: acs5, forclause: "county:*"}
+          - {geo: county5, year: 2012, survey: acs5, forclause: "county:*"}
+          - {geo: county5, year: 2013, survey: acs5, forclause: "county:*"}
+          - {geo: county5, year: 2014, survey: acs5, forclause: "county:*"}
+          - {geo: county5, year: 2015, survey: acs5, forclause: "county:*"}
+          - {geo: county5, year: 2016, survey: acs5, forclause: "county:*"}
+          - {geo: county5, year: 2017, survey: acs5, forclause: "county:*"}
+          - {geo: county5, year: 2018, survey: acs5, forclause: "county:*"}
+          - {geo: county5, year: 2019, survey: acs5, forclause: "county:*"}
+          - {geo: county5, year: 2020, survey: acs5, forclause: "county:*"}
+          - {geo: county5, year: 2021, survey: acs5, forclause: "county:*"}
+          - {geo: county5, year: 2022, survey: acs5, forclause: "county:*"}
+          - {geo: county5, year: 2023, survey: acs5, forclause: "county:*"}
+          - {geo: county5, year: 2024, survey: acs5, forclause: "county:*"}
+    steps:
+      - name: Census ACS API, one year and one geography per job (state and metro areas from the 1-year survey, counties from the 5-year survey for the rural versus urban split)
+        env:
+          GEO_: ${{ matrix.geo }}
+          YEAR_: ${{ matrix.year }}
+          SURVEY_: ${{ matrix.survey }}
+          FOR_: ${{ matrix.forclause }}
+          CENSUS_KEY: ${{ secrets.CENSUS_API_KEY }}
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import json, os, time, urllib.error, urllib.parse, urllib.request
+          geo=os.environ["GEO_"]; yr=int(os.environ["YEAR_"]); sv=os.environ["SURVEY_"]; fr=os.environ["FOR_"]; key=os.environ.get("CENSUS_KEY","")
+          TABLES=["B25014","B25070","B17001","B19013","B23025","B25003","B25002","B25004","B01003"]
+          log=open("out/log.txt","w"); res={}
+          for tb in TABLES:
+              url="https://api.census.gov/data/%d/acs/%s?get=NAME,group(%s)&for=%s"%(yr,sv,tb,urllib.parse.quote(fr,safe=":*,"))
+              if geo=="county5": url+="&in=state:*"
+              if key: url+="&key="+key
+              ok=False
+              for a in range(4):
+                  try:
+                      d=json.loads(urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"kaim-research/1.0"}),timeout=120).read().decode())
+                      res[tb]=d; log.write("%s ok %d rows\n"%(tb,len(d)-1)); ok=True; break
+                  except urllib.error.HTTPError as e:
+                      log.write("%s attempt %d HTTP %s\n"%(tb,a,e.code)); log.flush()
+                      if e.code in (400,404): break
+                      time.sleep(10)
+                  except Exception as e:
+                      log.write("%s attempt %d %r\n"%(tb,a,e)); log.flush(); time.sleep(10)
+              if not ok: log.write("%s no data\n"%tb)
+              time.sleep(1)
+          json.dump(res,open("out/acs_%s_%d.json"%(geo,yr),"w")); log.close()
+          PY
+          python3 q.py
+          cat out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: census-acs-geo1-${{ matrix.geo }}-${{ matrix.year }}
+          path: out/
+          retention-days: 3
 
