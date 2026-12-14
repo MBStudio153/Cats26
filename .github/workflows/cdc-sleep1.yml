@@ -1,1 +1,65 @@
+name: cdc-sleep1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: CDC open data catalog search for short sleep (under 7 hours) datasets, then download them (national, state, county)
+        continue-on-error: true
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import json, re, time, urllib.request, urllib.parse
+          HDR = {"User-Agent": "KAIM Research LLC info@kaimresearch.com"}
+          log = open("out/log.txt", "w")
+          def get(url):
+              err = ""
+              for a in range(6):
+                  try:
+                      return urllib.request.urlopen(urllib.request.Request(url, headers=HDR), timeout=300).read()
+                  except Exception as e:
+                      log.write("attempt %d %s %r\n" % (a, url[:120], e)); log.flush()
+                      time.sleep(30 * (a + 1))
+              return None
+          found = {}
+          for q in ["sleep", "short sleep duration", "insufficient sleep", "sleep less than 7 hours"]:
+              u = "https://api.us.socrata.com/api/catalog/v1?" + urllib.parse.urlencode({"domains": "data.cdc.gov", "q": q, "limit": 100, "only": "datasets"})
+              r = get(u)
+              if not r:
+                  continue
+              for x in json.loads(r).get("results", []):
+                  res = x["resource"]
+                  found[res["id"]] = dict(id=res["id"], name=res["name"], updated=res.get("updatedAt"), cols=res.get("columns_field_name", []), desc=(res.get("description") or "")[:300])
+          json.dump(list(found.values()), open("out/catalog.json", "w"), indent=1)
+          log.write("catalog hits: %d\n" % len(found)); log.flush()
+          n = 0
+          for d in found.values():
+              nm = d["name"].lower()
+              if not re.search(r"sleep|places|brfss|behavioral risk", nm):
+                  continue
+              cols = [c.lower() for c in d["cols"]]
+              where = ""
+              if "measureid" in cols:
+                  where = "&$where=" + urllib.parse.quote("measureid='SLEEP'")
+              elif "topic" in cols and "question" in cols:
+                  where = "&$where=" + urllib.parse.quote("upper(topic) like '%SLEEP%' or upper(question) like '%SLEEP%'")
+              url = "https://data.cdc.gov/resource/%s.csv?$limit=200000%s" % (d["id"], where)
+              data = get(url)
+              if data is None:
+                  log.write("FAILED %s %s\n" % (d["id"], d["name"])); continue
+              open("out/%s.csv" % d["id"], "wb").write(data)
+              log.write("saved %s %s %d bytes (filter: %s)\n" % (d["id"], d["name"], len(data), where or "none")); log.flush()
+              n += 1
+              if n >= 15:
+                  break
+              time.sleep(5)
+          log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cdc-sleep1
+          path: out/
 
