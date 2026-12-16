@@ -1,1 +1,91 @@
+name: bls-newspapers3
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: [{"tag": "qcew_2005", "y": "2005"}, {"tag": "qcew_2006", "y": "2006"}, {"tag": "qcew_2007", "y": "2007"}, {"tag": "qcew_2008", "y": "2008"}, {"tag": "qcew_2009", "y": "2009"}, {"tag": "qcew_2010", "y": "2010"}, {"tag": "qcew_2011", "y": "2011"}, {"tag": "qcew_2012", "y": "2012"}, {"tag": "qcew_2013", "y": "2013"}]
+    steps:
+      - name: BLS QCEW newspaper publishers one year (annual by-industry file) or CES newspaper publishers 2020 to 2026
+        continue-on-error: true
+        env:
+          BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
+          TAG_: ${{ matrix.tag }}
+          Y_: ${{ matrix.y }}
+        run: |
+          mkdir -p out work
+          cat > q.py <<'PY'
+          import os, csv, io, json, time, zipfile, re, urllib.request
+          tag = os.environ["TAG_"]; yr = int(os.environ["Y_"])
+          log = open("out/log.txt", "w")
+          UA = {"User-Agent": "kaim-research/1.0 (info@example.com)"}
+          def get(url, data=None, headers=None, tries=4, dest=None):
+              for a in range(tries):
+                  try:
+                      req = urllib.request.Request(url, data=data, headers=headers or UA)
+                      resp = urllib.request.urlopen(req, timeout=300)
+                      if dest:
+                          with open(dest, "wb") as f:
+                              while True:
+                                  b = resp.read(1 << 20)
+                                  if not b: break
+                                  f.write(b)
+                          return True
+                      return resp.read()
+                  except Exception as e:
+                      log.write("attempt %d %s %s\n" % (a, url, repr(e)[:150])); log.flush(); time.sleep(15 * (a + 1))
+              return None
+          cols = ["area_fips", "own_code", "industry_code", "agglvl_code", "size_code", "year", "qtr", "disclosure_code", "annual_avg_estabs", "annual_avg_emplvl", "total_annual_wages", "annual_avg_wkly_wage", "avg_annual_pay", "lq_disclosure_code"]
+          if tag.startswith("qcew"):
+              out = open("out/qcew_newspaper_publishers_%d.tsv" % yr, "w"); out.write("\t".join(cols) + "\n")
+              n = 0
+              for code in ("51111", "513110"):
+                  raw = get("https://data.bls.gov/cew/data/api/%d/a/industry/%s.csv" % (yr, code), tries=1)
+                  if raw:
+                      rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8", "replace"))))
+                      keep = [r for r in rows if r["area_fips"].endswith("000")]
+                      for r in keep: out.write("\t".join(str(r.get(c, "") if c != "annual_avg_estabs" else (r.get("annual_avg_estabs") or r.get("annual_avg_estabs_count") or "")) for c in cols) + "\n")
+                      n += len(keep); log.write("api %d %s kept=%d\n" % (yr, code, len(keep)))
+              if n == 0:
+                  z = "work/%d.zip" % yr
+                  ok = get("https://data.bls.gov/cew/data/files/%d/csv/%d_annual_by_industry.zip" % (yr, yr), dest=z)
+                  log.write("zip download %s size=%s\n" % (ok, os.path.getsize(z) if os.path.exists(z) else None))
+                  if ok:
+                      zf = zipfile.ZipFile(z)
+                      names = zf.namelist()
+                      log.write("zip has %d files; sample %s\n" % (len(names), names[:3]))
+                      for nm in names:
+                          if re.search(r"(^|[ .])(51111|513110)[ .]", nm):
+                              rows = list(csv.DictReader(io.TextIOWrapper(zf.open(nm), encoding="utf-8", errors="replace")))
+                              keep = [r for r in rows if r["area_fips"].endswith("000")]
+                              for r in keep: out.write("\t".join(str(r.get(c, "") if c != "annual_avg_estabs" else (r.get("annual_avg_estabs") or r.get("annual_avg_estabs_count") or "")) for c in cols) + "\n")
+                              n += len(keep); log.write("zip file %s rows=%d kept=%d columns=%s\n" % (nm, len(rows), len(keep), list(rows[0].keys())))
+              log.write("TOTAL kept %d\n" % n); out.close()
+          else:
+              key = os.environ["BLS_API_KEY"]
+              url = "https://api.bls.gov/publicAPI/v2/timeseries/data/"
+              summary = open("out/ces_summary.tsv", "w"); summary.write("series_id\tyear\tperiod\tvalue\tfootnotes\n")
+              body = json.dumps({"seriesid": ["CEU5051311001"], "startyear": "2020", "endyear": "2026", "registrationkey": key}).encode()
+              raw = get(url, body, {"Content-type": "application/json"})
+              if raw:
+                  r = json.loads(raw.decode()); r.pop("registrationkey", None)
+                  open("out/ces_2020_2026.json", "w").write(json.dumps(r))
+                  log.write("status=%s messages=%s\n" % (r.get("status"), r.get("message")))
+                  for s in r.get("Results", {}).get("series", []):
+                      for d in s["data"]:
+                          fn = "; ".join(sorted(set(n.get("text", "") for n in d.get("footnotes", []) if n and n.get("text"))))
+                          summary.write("%s\t%s\t%s\t%s\t%s\n" % (s["seriesID"], d["year"], d["period"], d["value"], fn))
+              summary.close()
+          log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bls-newspapers3-${{ matrix.tag }}
+          path: out/
 
