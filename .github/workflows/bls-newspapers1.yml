@@ -1,1 +1,80 @@
+name: bls-newspapers1
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: [{"tag": "qcew_2005_2014", "y0": "2005", "y1": "2014"}, {"tag": "qcew_2015_2025", "y0": "2015", "y1": "2025"}, {"tag": "ces", "y0": "2005", "y1": "2026"}]
+    steps:
+      - name: BLS QCEW newspaper publishers (annual establishments, employment, wages; NAICS 51111 and 513110) and CES series
+        continue-on-error: true
+        env:
+          BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
+          TAG_: ${{ matrix.tag }}
+          Y0_: ${{ matrix.y0 }}
+          Y1_: ${{ matrix.y1 }}
+        run: |
+          mkdir -p out
+          cat > q.py <<'PY'
+          import os, csv, io, json, time, urllib.request
+          tag = os.environ["TAG_"]; y0 = int(os.environ["Y0_"]); y1 = int(os.environ["Y1_"])
+          log = open("out/log.txt", "w")
+          def get(url, data=None, headers=None):
+              last = ""
+              for a in range(6):
+                  try:
+                      req = urllib.request.Request(url, data=data, headers=headers or {"User-Agent": "kaim-research/1.0 (info@example.com)"})
+                      return urllib.request.urlopen(req, timeout=120).read()
+                  except Exception as e:
+                      last = repr(e)[:150]; log.write("attempt %d %s %s\n" % (a, url, last)); log.flush(); time.sleep(20 * (a + 1))
+              return None
+          if tag.startswith("qcew"):
+              out = open("out/qcew_newspaper_publishers_%d_%d.tsv" % (y0, y1), "w")
+              wrote = False
+              for yr in range(y0, y1 + 1):
+                  for code in ("51111", "513110"):
+                      url = "https://data.bls.gov/cew/data/api/%d/a/industry/%s.csv" % (yr, code)
+                      raw = get(url)
+                      if raw is None:
+                          log.write("%d %s MISSING\n" % (yr, code)); log.flush(); continue
+                      rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8", "replace"))))
+                      keep = [r for r in rows if r["area_fips"].endswith("000") or r["area_fips"] == "US000"]
+                      cols = ["area_fips", "own_code", "industry_code", "agglvl_code", "size_code", "year", "qtr", "disclosure_code", "annual_avg_estabs", "annual_avg_emplvl", "total_annual_wages", "annual_avg_wkly_wage", "avg_annual_pay", "lq_disclosure_code"]
+                      if not wrote:
+                          out.write("\t".join(cols) + "\n"); wrote = True
+                      for r in keep:
+                          out.write("\t".join(str(r.get(c, "")) for c in cols) + "\n")
+                      log.write("%d %s ok rows=%d kept=%d\n" % (yr, code, len(rows), len(keep))); log.flush()
+                      time.sleep(3)
+              out.close()
+          else:
+              key = os.environ["BLS_API_KEY"]
+              series = ["CEU5051100001", "CEU5051110001", "CEU5051311001", "CEU5051300001", "CES5051100001", "CES5051110001"]
+              url = "https://api.bls.gov/publicAPI/v2/timeseries/data/"
+              summary = open("out/ces_summary.tsv", "w"); summary.write("series_id\tyear\tperiod\tvalue\tfootnotes\n")
+              for (a0, a1) in [(2005, 2014), (2015, 2026)]:
+                  body = json.dumps({"seriesid": series, "startyear": str(a0), "endyear": str(a1), "registrationkey": key}).encode()
+                  raw = get(url, body, {"Content-type": "application/json"})
+                  if raw is None: continue
+                  r = json.loads(raw.decode()); r.pop("registrationkey", None)
+                  open("out/ces_%d_%d.json" % (a0, a1), "w").write(json.dumps(r))
+                  log.write("%d-%d status=%s messages=%s\n" % (a0, a1, r.get("status"), r.get("message"))); log.flush()
+                  for s in r.get("Results", {}).get("series", []):
+                      for d in s["data"]:
+                          fn = "; ".join(sorted(set(n.get("text", "") for n in d.get("footnotes", []) if n and n.get("text"))))
+                          summary.write("%s\t%s\t%s\t%s\t%s\n" % (s["seriesID"], d["year"], d["period"], d["value"], fn))
+                  time.sleep(10)
+              summary.close()
+          log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bls-newspapers1-${{ matrix.tag }}
+          path: out/
 
