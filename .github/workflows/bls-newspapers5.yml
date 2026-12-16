@@ -1,1 +1,120 @@
+name: bls-newspapers5
+'on': workflow_dispatch
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: [{"tag": "qcew519_2011", "kind": "qcew", "y0": "2011", "y1": "2011"}, {"tag": "oews_2019_2022", "kind": "oews", "y0": "2019", "y1": "2022"}, {"tag": "oews_2023_2025", "kind": "oews", "y0": "2023", "y1": "2025"}]
+    steps:
+      - name: BLS QCEW internet publishing (519130 and its earlier codes) and BLS OEWS occupations inside newspaper and internet publishing industries
+        continue-on-error: true
+        env:
+          TAG_: ${{ matrix.tag }}
+          KIND_: ${{ matrix.kind }}
+          Y0_: ${{ matrix.y0 }}
+          Y1_: ${{ matrix.y1 }}
+        run: |
+          mkdir -p out work
+          pip install openpyxl xlrd pandas >/dev/null 2>&1 || true
+          cat > q.py <<'PY'
+          import os, csv, io, re, time, zipfile, urllib.request
+          kind = os.environ["KIND_"]; y0 = int(os.environ["Y0_"]); y1 = int(os.environ["Y1_"]); tag = os.environ["TAG_"]
+          log = open("out/log.txt", "w")
+          UA = {"User-Agent": "kaim-research/1.0 (info@example.com)"}
+          def get(url, tries=4, dest=None):
+              for a in range(tries):
+                  try:
+                      resp = urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=300)
+                      if dest:
+                          with open(dest, "wb") as f:
+                              while True:
+                                  b = resp.read(1 << 20)
+                                  if not b: break
+                                  f.write(b)
+                          return True
+                      return resp.read()
+                  except Exception as e:
+                      log.write("attempt %d %s %s\n" % (a, url, repr(e)[:150])); log.flush()
+                      if "404" in repr(e): return None
+                      time.sleep(15 * (a + 1))
+              return None
+          if kind == "qcew":
+              cols = ["area_fips", "own_code", "industry_code", "agglvl_code", "size_code", "year", "qtr", "disclosure_code", "annual_avg_estabs", "annual_avg_emplvl", "total_annual_wages", "annual_avg_wkly_wage", "avg_annual_pay", "lq_disclosure_code"]
+              out = open("out/qcew_internet_publishing_%d_%d.tsv" % (y0, y1), "w"); out.write("\t".join(cols) + "\n")
+              def emit(rows):
+                  keep = [r for r in rows if r["area_fips"].endswith("000")]
+                  for r in keep:
+                      v = [str(r.get(c, "")) for c in cols]
+                      if not v[8]: v[8] = str(r.get("annual_avg_estabs_count", ""))
+                      out.write("\t".join(v) + "\n")
+                  return len(keep)
+              for yr in range(y0, y1 + 1):
+                  n = 0
+                  raw = get("https://data.bls.gov/cew/data/api/%d/a/industry/519130.csv" % yr, tries=1)
+                  if raw:
+                      n = emit(list(csv.DictReader(io.StringIO(raw.decode("utf-8", "replace"))))); log.write("api %d 519130 kept=%d\n" % (yr, n))
+                  if n == 0:
+                      z = "work/%d.zip" % yr
+                      if get("https://data.bls.gov/cew/data/files/%d/csv/%d_annual_by_industry.zip" % (yr, yr), dest=z):
+                          zf = zipfile.ZipFile(z)
+                          for nm in zf.namelist():
+                              if re.search(r"(^|[ .])(519130|51913|516110|51611)[ .]", nm):
+                                  rows = list(csv.DictReader(io.TextIOWrapper(zf.open(nm), encoding="utf-8", errors="replace")))
+                                  k = emit(rows); n += k; log.write("zip %s rows=%d kept=%d\n" % (nm, len(rows), k))
+                          os.remove(z)
+                  log.write("YEAR %d total kept %d\n" % (yr, n)); log.flush(); time.sleep(3)
+              out.close()
+          else:
+              import openpyxl, pandas as pd
+              want = ("511110", "513110", "519130", "51913", "516110", "5111", "5131", "5191")
+              out = open("out/oews_publishing_%d_%d.tsv" % (y0, y1), "w")
+              def rowline(yr, mem, sh, kindrow, cells):
+                  out.write("\t".join([str(yr), mem, sh, kindrow] + [("" if c is None else str(c).replace("\t", " ").replace("\n", " ")) for c in cells]) + "\n")
+              for yr in range(y0, y1 + 1):
+                  yy = "%02d" % (yr % 100); z = "work/oes%d.zip" % yr
+                  if not get("https://www.bls.gov/oes/special-requests/oesm%sin4.zip" % yy, dest=z):
+                      log.write("YEAR %d zip MISSING\n" % yr); log.flush(); continue
+                  zf = zipfile.ZipFile(z); names = zf.namelist(); log.write("YEAR %d members %s\n" % (yr, names[:12])); log.flush()
+                  hit = 0
+                  for nm in names:
+                      low = nm.lower()
+                      if not (low.endswith(".xlsx") or low.endswith(".xls") or low.endswith(".csv")): continue
+                      try:
+                          data = zf.read(nm)
+                          if low.endswith(".xlsx"):
+                              wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+                              for ws in wb.worksheets:
+                                  hdr = None; ni = 0
+                                  for i, r in enumerate(ws.iter_rows(values_only=True)):
+                                      if i < 3 and hdr is None and r and any(isinstance(c, str) and "naics" in c.lower() for c in r):
+                                          hdr = r; ni = [str(c).strip().upper() if c is not None else "" for c in r].index("NAICS"); rowline(yr, nm, ws.title, "HEADER", r); continue
+                                      if hdr is not None and r and len(r) > ni and r[ni] is not None and str(r[ni]).strip().startswith(want):
+                                          rowline(yr, nm, ws.title, "ROW", r); hit += 1
+                          elif low.endswith(".xls"):
+                              sheets = pd.read_excel(io.BytesIO(data), sheet_name=None, header=None, dtype=str)
+                              for sn, df in sheets.items():
+                                  for i, r in enumerate(df.values.tolist()):
+                                      if i < 3 and any(isinstance(c, str) and "naics" in c.lower() for c in r): rowline(yr, nm, sn, "HEADER", r); continue
+                                      if any(re.fullmatch(r"\d{3,6}", str(c).strip()) and str(c).strip().startswith(want) for c in r[:3]):
+                                          rowline(yr, nm, sn, "ROW", r); hit += 1
+                          else:
+                              for i, r in enumerate(csv.reader(io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", errors="replace"))):
+                                  if i == 0: rowline(yr, nm, "csv", "HEADER", r); continue
+                                  if any(re.fullmatch(r"\d{3,6}", c.strip()) and c.strip().startswith(want) for c in r[:3]): rowline(yr, nm, "csv", "ROW", r); hit += 1
+                      except Exception as e:
+                          log.write("YEAR %d member %s error %s\n" % (yr, nm, repr(e)[:200]))
+                  log.write("YEAR %d matched rows %d\n" % (yr, hit)); log.flush(); os.remove(z)
+              out.close()
+          log.close()
+          PY
+          python3 q.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bls-newspapers5-${{ matrix.tag }}
+          path: out/
 
