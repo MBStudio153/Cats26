@@ -1,1 +1,93 @@
+name: bls-atus4
+'on': workflow_dispatch
+jobs:
+  summary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Find the ATUS activity summary zip on bls.gov, download it, compute yearly sleep, TV, reading and socializing results
+        continue-on-error: true
+        run: |
+          mkdir -p out work
+          pip install pandas numpy
+          cat > a.py <<'PY'
+          import re, io, os, sys, time, zipfile, urllib.request
+          from urllib.parse import urljoin
+          import pandas as pd, numpy as np
+          HDR = {"User-Agent": "KAIM Research LLC info@kaimresearch.com"}
+          log = open("out/log.txt", "w")
+          def say(s):
+              log.write(s + "\n"); log.flush(); print(s, flush=True)
+          def get(url):
+              for a in range(5):
+                  try:
+                      return urllib.request.urlopen(urllib.request.Request(url, headers=HDR), timeout=600).read()
+                  except Exception as e:
+                      say("attempt %d %s %r" % (a, url, e)); time.sleep(30 * (a + 1))
+              return None
+          pages = ["https://www.bls.gov/tus/data/datafiles-0325.htm", "https://www.bls.gov/tus/data/datafiles.htm", "https://www.bls.gov/tus/data.htm"]
+          links = []
+          for p in pages:
+              h = get(p)
+              if h is None:
+                  continue
+              t = h.decode("utf-8", "replace")
+              open("out/page_%s.htm" % os.path.basename(p), "w").write(t)
+              for m in re.findall(r'href="([^"]+)"', t, re.I):
+                  if m.lower().split("?")[0].endswith(".zip"):
+                      links.append(urljoin(p, m))
+              say("page %s: %d zip links so far" % (p, len(links)))
+              if links:
+                  break
+          links = sorted(set(links))
+          open("out/zip_links.txt", "w").write("\n".join(links))
+          say("zip links: %d" % len(links))
+          cand = [l for l in links if "sum" in l.lower()]
+          pref = [l for l in cand if "0325" in l]
+          cand = pref or cand
+          say("summary candidates: %s" % cand)
+          if not cand:
+              say("NO SUMMARY ZIP FOUND"); sys.exit(0)
+          url = cand[0]
+          data = get(url)
+          if data is None:
+              say("DOWNLOAD FAILED"); sys.exit(0)
+          say("downloaded %s %d bytes" % (url, len(data)))
+          z = zipfile.ZipFile(io.BytesIO(data))
+          listing = ["%s %d" % (i.filename, i.file_size) for i in z.infolist()]
+          open("out/zip_listing.txt", "w").write("\n".join(listing))
+          say("zip contents: %s" % listing)
+          names = [i.filename for i in z.infolist() if i.filename.lower().endswith((".dat", ".csv", ".txt"))]
+          main = [n for n in names if "sum" in n.lower()] or names
+          df = pd.read_csv(z.open(main[0]), low_memory=False)
+          df.columns = [c.lower() for c in df.columns]
+          say("read %s rows=%d cols=%d" % (main[0], len(df), df.shape[1]))
+          open("out/columns.txt", "w").write(" ".join(df.columns))
+          acts = {"sleep": "t010101", "sleeplessness": "t010102", "tv": "t120303", "reading_personal": "t120312", "socializing": "t120101"}
+          rows = []
+          for y, g in df.groupby("tuyear"):
+              w = g["tufinlwgt"]; wnote = "tufinlwgt"
+              if y == 2020 and "tu20fwgt" in g.columns:
+                  w = g["tu20fwgt"]; wnote = "tu20fwgt (2020 weights, partial year: Jan 1 to Mar 17 and May 10 to Dec 31)"
+              r = {"year": y, "respondents": len(g), "weight_used": wnote}
+              for k, c in acts.items():
+                  if c in g.columns:
+                      r[k + "_hours"] = round(float(np.average(g[c], weights=w)) / 60.0, 3)
+                  else:
+                      r[k + "_hours"] = "COLUMN MISSING " + c
+              if "t010101" in g.columns:
+                  for hrs in (5, 6, 7):
+                      r["share_sleep_under_%dh_pct" % hrs] = round(100.0 * float(w[g["t010101"] < hrs * 60].sum() / w.sum()), 2)
+                  r["share_sleep_over_9h_pct"] = round(100.0 * float(w[g["t010101"] > 540].sum() / w.sum()), 2)
+              rows.append(r)
+          pd.DataFrame(rows).to_csv("out/atus_yearly_results.csv", index=False)
+          say("wrote atus_yearly_results.csv with %d years" % len(rows))
+          log.close()
+          PY
+          python3 a.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bls-atus4
+          path: out/
 
