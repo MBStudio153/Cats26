@@ -1,0 +1,44 @@
+name: gov-fiscal3-southafrica
+'on':
+  workflow_dispatch:
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull South Africa 2026 Estimates of National Expenditure files
+        run: |
+          mkdir -p out
+          cat > pull.py <<'PY'
+          import time, urllib.request, urllib.parse
+          UA = {"User-Agent": "Mozilla/5.0 (KAIM Research data pull; contact info@example.com)"}
+          ROOT = "https://www.treasury.gov.za/documents/national%20budget/2026/ene/"
+          FILES = ["ENE Summary Tables.zip", "All ENE Excel Vote Tables.zip",
+                   "ODA Excel Tables.zip", "ENE Public entity tables.zip",
+                   "Budget 2026 - ENE and Appropriation Pivot.xlsx"]
+          log = open("out/log.txt", "w")
+          def say(m):
+              print(m, flush=True); log.write(m + "\n"); log.flush()
+          for f in FILES:
+              url = ROOT + urllib.parse.quote(f)
+              for i in range(4):
+                  try:
+                      req = urllib.request.Request(url, headers=UA)
+                      with urllib.request.urlopen(req, timeout=300) as r:
+                          b = r.read()
+                      name = f.replace(" ", "_")
+                      open("out/sa_2026_" + name, "wb").write(b)
+                      say("200 %s len=%d" % (url, len(b)))
+                      break
+                  except Exception as e:
+                      say("ERR %s attempt %d %r" % (url, i, e))
+                      time.sleep(20 * (i + 1))
+              time.sleep(5)
+          PY
+          python3 pull.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gov-fiscal3-southafrica
+          path: out/
