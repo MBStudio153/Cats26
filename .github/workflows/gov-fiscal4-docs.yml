@@ -1,1 +1,49 @@
+name: gov-fiscal4-docs
+'on':
+  workflow_dispatch:
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull explanation and licence pages for the fiscal sources
+        run: |
+          mkdir -p out
+          cat > pull.py <<'PY'
+          import time, urllib.request
+          UA = {"User-Agent": "Mozilla/5.0 (KAIM Research data pull; contact info@example.com)"}
+          ITEMS = {
+            "brazil_metadata_cofog.pdf": "https://www.tesourotransparente.gov.br/ckan/dataset/22d13d17-bf69-4a1a-add2-25cc1e25f2d7/resource/a8186d73-71ef-4d7e-9195-e1109cb725d1/download/metadados-despesa-por-funcao---cofog.pdf",
+            "brazil_dataset_page.html": "https://www.tesourotransparente.gov.br/ckan/dataset/22d13d17-bf69-4a1a-add2-25cc1e25f2d7",
+            "uk_pss_guidance_july2026.json": "https://www.gov.uk/api/content/government/statistics/public-spending-statistics-release-july-2026/public-spending-statistics-guidance",
+            "uk_pss_july2026_release.html": "https://www.gov.uk/government/statistics/public-spending-statistics-release-july-2026",
+            "uk_open_government_licence_v3.html": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+            "canada_statcan_open_licence.html": "https://www.statcan.gc.ca/en/terms-conditions/open-licence",
+            "canada_table_10100005.html": "https://www150.statcan.gc.ca/t1/tbl1/en/tv.action?pid=1010000501",
+            "canada_table_10100024.html": "https://www150.statcan.gc.ca/t1/tbl1/en/tv.action?pid=1010002401",
+          }
+          log = open("out/log.txt", "w")
+          def say(m):
+              print(m, flush=True); log.write(m + "\n"); log.flush()
+          for name, url in ITEMS.items():
+              for i in range(3):
+                  try:
+                      req = urllib.request.Request(url, headers=UA)
+                      with urllib.request.urlopen(req, timeout=120) as r:
+                          b = r.read()
+                      open("out/" + name, "wb").write(b)
+                      say("200 %s len=%d" % (url, len(b)))
+                      break
+                  except Exception as e:
+                      say("ERR %s attempt %d %r" % (url, i, e))
+                      time.sleep(15 * (i + 1))
+              time.sleep(3)
+          PY
+          python3 pull.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gov-fiscal4-docs
+          path: out/
 
